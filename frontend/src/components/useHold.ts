@@ -1,5 +1,58 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+
+const FIRST_REPEAT_MS = 420
+const MIN_REPEAT_MS = 55
+const ACCELERATION = 0.7
+
+export interface HoldRepeat {
+  /** A pointer went down: fire now, then repeat until that pointer ends. */
+  press(pointerId: number, fire: () => void): void
+  /** A pointer ended. Stops the repeat only if it is the one that owns it. */
+  release(pointerId: number): void
+  /** Stop unconditionally, e.g. on unmount. */
+  dispose(): void
+}
+
+/**
+ * The timer logic behind useHold, kept free of React and the DOM so it can be
+ * tested with fake timers.
+ *
+ * There is at most one repeat chain, owned by the pointer that started it. A
+ * new press always stops the old chain first, so a fast re-tap or a second
+ * finger can never orphan a timer that keeps firing after release. Taps are
+ * not debounced: every press fires once immediately.
+ */
+export function createHoldRepeat(): HoldRepeat {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let owner: number | null = null
+
+  const dispose = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    owner = null
+  }
+
+  const press = (pointerId: number, fire: () => void) => {
+    dispose()
+    owner = pointerId
+    fire()
+
+    let delay = FIRST_REPEAT_MS
+    const tick = () => {
+      fire()
+      delay = Math.max(MIN_REPEAT_MS, delay * ACCELERATION)
+      timer = setTimeout(tick, delay)
+    }
+    timer = setTimeout(tick, delay)
+  }
+
+  const release = (pointerId: number) => {
+    if (pointerId === owner) dispose()
+  }
+
+  return { press, release, dispose }
+}
 
 /**
  * Press-and-hold repeat for the life buttons: fires once on press, then
@@ -13,33 +66,18 @@ export function useHold(onFire: () => void) {
     fire.current = onFire
   }, [onFire])
 
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const stop = useCallback(() => {
-    if (timer.current) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-  }, [])
-
-  useEffect(() => stop, [stop])
+  const [hold] = useState(createHoldRepeat)
+  useEffect(() => () => hold.dispose(), [hold])
 
   const onPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLElement>) => {
       e.preventDefault()
       e.currentTarget.setPointerCapture?.(e.pointerId)
-      fire.current()
-
-      let delay = 420
-      const tick = () => {
-        fire.current()
-        delay = Math.max(55, delay * 0.7)
-        timer.current = setTimeout(tick, delay)
-      }
-      timer.current = setTimeout(tick, delay)
+      hold.press(e.pointerId, () => fire.current())
     },
-    [],
+    [hold],
   )
+  const end = useCallback((e: ReactPointerEvent<HTMLElement>) => hold.release(e.pointerId), [hold])
 
-  return { onPointerDown, onPointerUp: stop, onPointerCancel: stop, onLostPointerCapture: stop }
+  return { onPointerDown, onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end }
 }
