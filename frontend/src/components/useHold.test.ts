@@ -122,7 +122,7 @@ describe('createHoldRepeat', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('stops on pointercancel (same path as release for the owning pointer)', () => {
+  it('stops when the owning pointer is cancelled (useHold routes pointercancel to release)', () => {
     const fire = vi.fn()
     const hold = createHoldRepeat()
 
@@ -136,7 +136,7 @@ describe('createHoldRepeat', () => {
     expect(fire).toHaveBeenCalledTimes(count)
   })
 
-  it('dispose stops a held repeat regardless of owner', () => {
+  it('stops a held repeat on dispose regardless of owner', () => {
     const fire = vi.fn()
     const hold = createHoldRepeat()
 
